@@ -50,8 +50,9 @@ Regionen und Pods, sowie Datenbankabfragen, Aufrufe zwischen Services, Queues, C
 Bestellungen und Logins. Alle Metriken beginnen mit `gen_`.
 
 Services, Endpunkte, Pods und User-IDs leitet die Klasse `Topology` aus dem Seed ab. Gleicher Seed ergibt
-dieselbe Landschaft und dieselbe Wertefolge. Mit den Standardwerten entstehen 3554 Label-Kombinationen und
-rund 15.000 Zeilen im Prometheus-Export, sobald die Pfad-Metrik ihre Obergrenze erreicht hat.
+dieselbe Landschaft und dieselbe Wertefolge. Mit den Standardwerten entstehen 3554 Label-Kombinationen.
+Der Prometheus-Export hat direkt nach dem Start rund 15.500 Zeilen (2,5 MB). Sobald die Pfad-Metrik ihre
+Obergrenze erreicht hat, sind es rund 17.500 Zeilen (2,7 MB).
 
 ### Reguläre Metriken
 
@@ -98,7 +99,7 @@ sie folgende Services, Pods und Regionen:
 | `faulty-service`      | `payment` liefert etwa 25 % 5xx, Pool ausgeschöpft         | `status_class`, `gen_errors_total`, `gen_pool_connections` |
 | `slow-pod`            | `checkout-us-east-1-1` antwortet viermal langsamer         | `histogram_quantile` nach `pod`                           |
 | `queue-backlog`       | Queue `events` in `us-east-1` wird nicht abgearbeitet      | `deriv(gen_queue_depth[5m]) > 0`                          |
-| `timeouts`            | 503-Antworten dauern 5 bis 30 s                            | Treffer in `le="+Inf"`, aber nicht in `le="10.0"`         |
+| `timeouts`            | 503-Antworten dauern 10,5 bis 30 s                         | bei `status="503"` Treffer in `le="+Inf"`, `le="10.0"` bleibt 0 |
 | `low-cache-hit-rate`  | Cache `session` trifft nur in etwa 30 % der Fälle          | Verhältnis von `result="hit"` zu allen Zugriffen          |
 
 Bei anderen Einstellungen zeigt `/api/catalog` die tatsächlich betroffenen Namen.
@@ -121,6 +122,9 @@ Alle Werte stehen unter dem Präfix `metric.generator` in `application.propertie
 | `users`                   | `250`                                | User-IDs für `gen_user_logins_total`               |
 | `anomalies`               | `true`                               | fehlerhafte Metriken erzeugen                      |
 | `max-unbounded-paths`     | `2000`                               | Obergrenze für `gen_anomaly_unbounded_path_total`  |
+
+Ungültige Werte, etwa `services=0`, eine leere Regionsliste oder mehr als 900.000 `users`, brechen den Start
+mit einer Fehlermeldung ab.
 
 Die Serienzahl wächst mit dem Produkt der Werte. Allein die HTTP-Metrik hat
 `services × endpoints-per-service × 5 Status × regions × pods-per-region` Serien, jede davon mit 12 Buckets.

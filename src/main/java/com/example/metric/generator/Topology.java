@@ -2,9 +2,11 @@ package com.example.metric.generator;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 /**
  * Feste, aus dem Seed abgeleitete Landschaft aus Services, Endpunkten, Regionen und Pods. Generator und
@@ -107,11 +109,13 @@ public final class Topology {
 			}
 		}
 
-		List<String> ids = new ArrayList<>();
-		for (int i = 0; i < props.users(); i++) {
-			String id = "u%06d".formatted(100000 + rnd.nextInt(900000));
-			ids.add(id);
-			userRegion.put(id, regions.get(rnd.nextInt(regions.size())));
+		// Eindeutige IDs, sonst fallen doppelt gezogene zu einer Serie zusammen und die Serienzahl stimmt nicht
+		Set<String> ids = new LinkedHashSet<>();
+		while (ids.size() < props.users()) {
+			String id = "u%06d".formatted(100000 + rnd.nextInt(GeneratorProperties.ID_SPACE));
+			if (ids.add(id)) {
+				userRegion.put(id, regions.get(rnd.nextInt(regions.size())));
+			}
 		}
 		this.userIds = List.copyOf(ids);
 	}

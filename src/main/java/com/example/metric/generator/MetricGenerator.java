@@ -16,6 +16,7 @@ import static com.example.metric.generator.Topology.POOL_STATES;
 import static com.example.metric.generator.Topology.PRIORITIES;
 import static com.example.metric.generator.Topology.QUEUES;
 import static com.example.metric.generator.Topology.STATUSES;
+import static com.example.metric.generator.Topology.TABLES_PER_SERVICE;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -32,15 +33,16 @@ import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.LongTaskTimer;
 import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
-
-import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Erzeugt eine große Menge realistisch aussehender Metriken: Timer mit festen und automatischen Buckets,
  * Summaries mit Quantilen, Gauges, Function-Counter, Long-Task-Timer und Counter mit vielen Labels.
  * Fehlerhafte Metriken für den Analysator kommen aus {@link AnomalyGenerator}.
+ * <p>
+ * Alle Meter mit fester Kardinalität werden einmal im Konstruktor registriert und in Arrays abgelegt. Ein
+ * Simulationsschritt greift nur noch per Index darauf zu, statt bei jedem Request den Meter über
+ * {@code builder().register()} in der Registry nachzuschlagen.
  */
 public class MetricGenerator {
 
@@ -60,11 +62,31 @@ public class MetricGenerator {
 
 	static final Duration[] HTTP_SLO = millis(5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000);
 
+	/** Timeouts liegen sicher oberhalb des größten HTTP-Buckets von 10 s. */
+	static final double TIMEOUT_MIN_MS = 10_500;
+
+	static final double TIMEOUT_MAX_MS = 30_000;
+
 	static final double[] PAYLOAD_SLO = { 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304 };
 
 	static final double[] CLIENT_PERCENTILES = { 0.5, 0.9, 0.95, 0.99 };
 
 	static final int POOL_SIZE = 20;
+
+	// Indizes in STATUSES, POOL_STATES und OUTCOMES
+	private static final int STATUS_503 = STATUSES.indexOf("503");
+
+	private static final int POOL_ACTIVE = POOL_STATES.indexOf("active");
+
+	private static final int POOL_IDLE = POOL_STATES.indexOf("idle");
+
+	private static final int POOL_PENDING = POOL_STATES.indexOf("pending");
+
+	private static final int OUTCOME_SUCCESS = OUTCOMES.indexOf("SUCCESS");
+
+	private static final int OUTCOME_ERROR = OUTCOMES.indexOf("ERROR");
+
+	private static final List<String> SEVERITIES = List.of("critical", "error");
 
 	private final MeterRegistry registry;
 
@@ -74,9 +96,44 @@ public class MetricGenerator {
 
 	private final AnomalyGenerator anomalies;
 
+	private final String version;
+
 	private final Random rnd;
 
-	private final Map<String, AtomicLong> gaugeValues = new HashMap<>();
+	private final List<String> services;
+
+	private final int faultyService;
+
+	private final int backlogRegion;
+
+	// [service][endpoint][status][pod]
+	private final Timer[][][][] http;
+
+	// [service][table][operation]
+	private final Timer[][][] db;
+
+	// [service][direction][contentType]
+	private final DistributionSummary[][][] payload;
+
+	// [service][target][outcome], null für service == target
+	private final Timer[][][] client;
+
+	// [service][exception][severity], entsteht erst beim ersten Fehler
+	private final Counter[][][] errors;
+
+	// [queue][priority][region]
+	private final AtomicLong[][][] queueDepth;
+
+	// [service][state]
+	private final AtomicLong[][] pool;
+
+	// [country][paymentMethod][channel][status]
+	private final Counter[][][][] orders;
+
+	// [user]
+	private final Counter[] logins;
+
+	private final LongTaskTimer[] jobs;
 
 	private final Map<String, AtomicLong[]> cacheCounts = new HashMap<>();
 
@@ -88,12 +145,28 @@ public class MetricGenerator {
 	}
 
 	public MetricGenerator(MeterRegistry registry, Topology topology, GeneratorProperties props,
-			AnomalyGenerator anomalies) {
+			AnomalyGenerator anomalies, String version) {
 		this.registry = registry;
 		this.topology = topology;
 		this.props = props;
 		this.anomalies = anomalies;
+		this.version = version;
 		this.rnd = new Random(props.seed());
+		this.services = topology.services();
+		this.faultyService = services.indexOf(topology.faultyService());
+		this.backlogRegion = topology.regions().indexOf(topology.backlogRegion());
+
+		int s = services.size();
+		this.http = new Timer[s][topology.endpoints().size()][STATUSES.size()][];
+		this.db = new Timer[s][TABLES_PER_SERVICE][DB_OPERATIONS.size()];
+		this.payload = new DistributionSummary[s][DIRECTIONS.size()][CONTENT_TYPES.size()];
+		this.client = new Timer[s][s][OUTCOMES.size()];
+		this.errors = new Counter[s][EXCEPTIONS.size()][SEVERITIES.size()];
+		this.pool = new AtomicLong[s][POOL_STATES.size()];
+		this.queueDepth = new AtomicLong[QUEUES.size()][PRIORITIES.size()][topology.regions().size()];
+		this.orders = new Counter[COUNTRIES.size()][PAYMENT_METHODS.size()][CHANNELS.size()][ORDER_STATUSES.size()];
+		this.logins = new Counter[topology.userIds().size()];
+		this.jobs = new LongTaskTimer[JOBS.size()];
 		registerAll();
 	}
 
@@ -109,55 +182,61 @@ public class MetricGenerator {
 	private void registerAll() {
 		Gauge.builder(BUILD_INFO, () -> 1)
 			.description("Build-Informationen als Info-Metrik, Wert immer 1")
-			.tags("version", "0.0.1-SNAPSHOT", "java_version", Runtime.version().toString(), "seed",
+			.tags("version", version, "java_version", Runtime.version().toString(), "seed",
 					Long.toString(props.seed()))
 			.register(registry);
 
-		for (String service : topology.services()) {
-			for (Topology.Endpoint endpoint : topology.endpoints()) {
-				for (String status : STATUSES) {
-					for (Topology.Pod pod : topology.pods(service)) {
-						httpTimer(service, endpoint, status, pod);
+		for (int s = 0; s < services.size(); s++) {
+			String service = services.get(s);
+			List<Topology.Pod> pods = topology.pods(service);
+			for (int e = 0; e < topology.endpoints().size(); e++) {
+				for (int st = 0; st < STATUSES.size(); st++) {
+					http[s][e][st] = new Timer[pods.size()];
+					for (int p = 0; p < pods.size(); p++) {
+						http[s][e][st][p] = httpTimer(service, topology.endpoints().get(e), STATUSES.get(st),
+								pods.get(p));
 					}
 				}
 			}
-			for (String table : topology.tables(service)) {
-				for (String operation : DB_OPERATIONS) {
-					dbTimer(service, operation, table);
+			List<String> tables = topology.tables(service);
+			for (int t = 0; t < tables.size(); t++) {
+				for (int op = 0; op < DB_OPERATIONS.size(); op++) {
+					db[s][t][op] = dbTimer(service, DB_OPERATIONS.get(op), tables.get(t));
 				}
 			}
-			for (String direction : DIRECTIONS) {
-				for (String contentType : CONTENT_TYPES) {
-					payloadSummary(service, direction, contentType);
+			for (int d = 0; d < DIRECTIONS.size(); d++) {
+				for (int c = 0; c < CONTENT_TYPES.size(); c++) {
+					payload[s][d][c] = payloadSummary(service, DIRECTIONS.get(d), CONTENT_TYPES.get(c));
 				}
 			}
-			for (String target : topology.services()) {
-				if (!target.equals(service)) {
-					for (String outcome : OUTCOMES) {
-						clientTimer(service, target, outcome);
+			for (int t = 0; t < services.size(); t++) {
+				if (t != s) {
+					for (int o = 0; o < OUTCOMES.size(); o++) {
+						client[s][t][o] = clientTimer(service, services.get(t), OUTCOMES.get(o));
 					}
 				}
 			}
-			for (String state : POOL_STATES) {
-				gauge(POOL, "Verbindungen im Connection-Pool", Tags.of("service", service, "state", state),
-						state.equals("idle") ? POOL_SIZE : 0);
+			for (int st = 0; st < POOL_STATES.size(); st++) {
+				pool[s][st] = gauge(POOL, "Verbindungen im Connection-Pool", st == POOL_IDLE ? POOL_SIZE : 0,
+						"service", service, "state", POOL_STATES.get(st));
 			}
 		}
 
-		for (String queue : QUEUES) {
-			for (String priority : PRIORITIES) {
-				for (String region : topology.regions()) {
-					gauge(QUEUE, "Nachrichten in der Queue",
-							Tags.of("queue", queue, "priority", priority, "region", region), rnd.nextInt(50));
+		for (int q = 0; q < QUEUES.size(); q++) {
+			for (int p = 0; p < PRIORITIES.size(); p++) {
+				for (int r = 0; r < topology.regions().size(); r++) {
+					queueDepth[q][p][r] = gauge(QUEUE, "Nachrichten in der Queue", rnd.nextInt(50), "queue",
+							QUEUES.get(q), "priority", PRIORITIES.get(p), "region", topology.regions().get(r));
 				}
 			}
 		}
 
-		for (String country : COUNTRIES) {
-			for (String method : PAYMENT_METHODS) {
-				for (String channel : CHANNELS) {
-					for (String status : ORDER_STATUSES) {
-						orderCounter(country, method, channel, status);
+		for (int c = 0; c < COUNTRIES.size(); c++) {
+			for (int m = 0; m < PAYMENT_METHODS.size(); m++) {
+				for (int ch = 0; ch < CHANNELS.size(); ch++) {
+					for (int st = 0; st < ORDER_STATUSES.size(); st++) {
+						orders[c][m][ch][st] = orderCounter(COUNTRIES.get(c), PAYMENT_METHODS.get(m),
+								CHANNELS.get(ch), ORDER_STATUSES.get(st));
 					}
 				}
 			}
@@ -176,16 +255,17 @@ public class MetricGenerator {
 				.register(registry);
 		}
 
-		for (String job : JOBS) {
-			jobTimer(job);
+		for (int j = 0; j < JOBS.size(); j++) {
+			jobs[j] = jobTimer(JOBS.get(j));
 		}
 
-		for (String userId : topology.userIds()) {
-			loginCounter(userId);
+		List<String> userIds = topology.userIds();
+		for (int u = 0; u < userIds.size(); u++) {
+			logins[u] = loginCounter(userIds.get(u));
 		}
 	}
 
-	@Scheduled(fixedDelayString = "${metric.generator.interval:1s}")
+	/** Ein Simulationsschritt. Der Takt kommt aus {@link GeneratorConfiguration}. */
 	public synchronized void tick() {
 		tick++;
 		for (int i = 0; i < props.requestsPerTick(); i++) {
@@ -203,60 +283,74 @@ public class MetricGenerator {
 	}
 
 	private void simulateRequest() {
-		String service = pick(topology.services());
-		Topology.Endpoint endpoint = pick(topology.endpoints());
-		Topology.Pod pod = pick(topology.pods(service));
-		String status = status(service);
+		int s = rnd.nextInt(services.size());
+		String service = services.get(s);
+		int e = rnd.nextInt(topology.endpoints().size());
+		Topology.Endpoint endpoint = topology.endpoints().get(e);
+		List<Topology.Pod> pods = topology.pods(service);
+		int p = rnd.nextInt(pods.size());
+		int status = status(s);
 
 		double latency = topology.baseLatencyMs(service, endpoint) * Math.exp(rnd.nextGaussian() * 0.6);
-		if (pod.equals(topology.slowPod())) {
+		if (pods.get(p).equals(topology.slowPod())) {
 			latency *= 4;
 		}
 		if (rnd.nextDouble() < 0.01) {
 			latency *= 20; // Ausreißer
 		}
-		if (status.equals("503")) {
-			latency = 5000 + rnd.nextDouble() * 25000; // Timeouts landen oberhalb des letzten Buckets
+		if (status == STATUS_503) {
+			// Timeouts landen oberhalb des letzten Buckets
+			latency = TIMEOUT_MIN_MS + rnd.nextDouble() * (TIMEOUT_MAX_MS - TIMEOUT_MIN_MS);
 		}
-		httpTimer(service, endpoint, status, pod).record(nanos(latency));
+		http[s][e][status][p].record(nanos(latency));
 
-		payloadSummary(service, "request", pick(CONTENT_TYPES)).record(payloadBytes(endpoint.method()));
-		payloadSummary(service, "response", pick(CONTENT_TYPES)).record(payloadBytes("GET"));
+		payload[s][0][rnd.nextInt(CONTENT_TYPES.size())].record(payloadBytes(endpoint.method()));
+		payload[s][1][rnd.nextInt(CONTENT_TYPES.size())].record(payloadBytes("GET"));
 
-		List<String> tables = topology.tables(service);
 		int queries = rnd.nextInt(4);
 		for (int q = 0; q < queries; q++) {
 			double dbMs = 0.5 + Math.exp(rnd.nextGaussian() * 1.2) * 2;
-			dbTimer(service, pick(DB_OPERATIONS), pick(tables)).record(nanos(dbMs));
+			int op = rnd.nextInt(DB_OPERATIONS.size());
+			int table = rnd.nextInt(TABLES_PER_SERVICE);
+			db[s][table][op].record(nanos(dbMs));
 		}
 
-		if (rnd.nextDouble() < 0.3 && topology.services().size() > 1) {
-			String target;
+		if (rnd.nextDouble() < 0.3 && services.size() > 1) {
+			int target;
 			do {
-				target = pick(topology.services());
+				target = rnd.nextInt(services.size());
 			}
-			while (target.equals(service));
-			boolean failed = rnd.nextDouble() < (target.equals(topology.faultyService()) ? 0.2 : 0.02);
+			while (target == s);
+			boolean failed = rnd.nextDouble() < (target == faultyService ? 0.2 : 0.02);
 			double clientMs = 2 + Math.exp(rnd.nextGaussian()) * 15;
-			clientTimer(service, target, failed ? "ERROR" : "SUCCESS").record(nanos(clientMs));
+			client[s][target][failed ? OUTCOME_ERROR : OUTCOME_SUCCESS].record(nanos(clientMs));
 		}
 
-		if (status.startsWith("5")) {
-			Counter.builder(ERRORS)
-				.description("Aufgetretene Exceptions")
-				.tags("service", service, "exception", pick(EXCEPTIONS), "severity",
-						status.equals("503") ? "critical" : "error")
-				.register(registry)
-				.increment();
+		if (STATUSES.get(status).startsWith("5")) {
+			error(s, rnd.nextInt(EXCEPTIONS.size()), status == STATUS_503 ? 0 : 1).increment();
 		}
 	}
 
-	private String status(String service) {
+	/** Index in {@link Topology#STATUSES}: 200, 400, 404, 500, 503. */
+	private int status(int service) {
 		double r = rnd.nextDouble();
-		if (service.equals(topology.faultyService())) {
-			return r < 0.70 ? "200" : r < 0.75 ? "400" : r < 0.80 ? "404" : r < 0.92 ? "500" : "503";
+		if (service == faultyService) {
+			return r < 0.70 ? 0 : r < 0.75 ? 1 : r < 0.80 ? 2 : r < 0.92 ? 3 : 4;
 		}
-		return r < 0.90 ? "200" : r < 0.94 ? "400" : r < 0.98 ? "404" : r < 0.995 ? "500" : "503";
+		return r < 0.90 ? 0 : r < 0.94 ? 1 : r < 0.98 ? 2 : r < 0.995 ? 3 : 4;
+	}
+
+	private Counter error(int service, int exception, int severity) {
+		Counter counter = errors[service][exception][severity];
+		if (counter == null) {
+			counter = Counter.builder(ERRORS)
+				.description("Aufgetretene Exceptions")
+				.tags("service", services.get(service), "exception", EXCEPTIONS.get(exception), "severity",
+						SEVERITIES.get(severity))
+				.register(registry);
+			errors[service][exception][severity] = counter;
+		}
+		return counter;
 	}
 
 	private double payloadBytes(String method) {
@@ -269,12 +363,12 @@ public class MetricGenerator {
 	}
 
 	private void updateQueues() {
-		for (String queue : QUEUES) {
-			for (String priority : PRIORITIES) {
-				for (String region : topology.regions()) {
-					AtomicLong value = gaugeValues
-						.get(key(QUEUE, Tags.of("queue", queue, "priority", priority, "region", region)));
-					if (queue.equals("events") && region.equals(topology.backlogRegion())) {
+		int events = QUEUES.indexOf("events");
+		for (int q = 0; q < QUEUES.size(); q++) {
+			for (AtomicLong[] byRegion : queueDepth[q]) {
+				for (int r = 0; r < byRegion.length; r++) {
+					AtomicLong value = byRegion[r];
+					if (q == events && r == backlogRegion) {
 						value.addAndGet(5 + rnd.nextInt(20)); // Rückstau wächst stetig
 					}
 					else {
@@ -286,32 +380,32 @@ public class MetricGenerator {
 	}
 
 	private void updatePools() {
-		for (String service : topology.services()) {
-			int active = service.equals(topology.faultyService()) ? POOL_SIZE : rnd.nextInt(POOL_SIZE / 2);
+		for (int s = 0; s < services.size(); s++) {
+			int active = s == faultyService ? POOL_SIZE : rnd.nextInt(POOL_SIZE / 2);
 			int pending = active == POOL_SIZE ? 5 + rnd.nextInt(30) : 0;
-			gaugeValues.get(key(POOL, Tags.of("service", service, "state", "active"))).set(active);
-			gaugeValues.get(key(POOL, Tags.of("service", service, "state", "idle"))).set(POOL_SIZE - active);
-			gaugeValues.get(key(POOL, Tags.of("service", service, "state", "pending"))).set(pending);
+			pool[s][POOL_ACTIVE].set(active);
+			pool[s][POOL_IDLE].set(POOL_SIZE - active);
+			pool[s][POOL_PENDING].set(pending);
 		}
 	}
 
 	private void simulateOrders() {
-		int orders = 20 + rnd.nextInt(30);
-		for (int i = 0; i < orders; i++) {
+		int count = 20 + rnd.nextInt(30);
+		for (int i = 0; i < count; i++) {
 			double r = rnd.nextDouble();
-			String status = r < 0.9 ? "completed" : r < 0.97 ? "cancelled" : "failed";
-			orderCounter(pick(COUNTRIES), pick(PAYMENT_METHODS), pick(CHANNELS), status).increment();
+			int status = r < 0.9 ? 0 : r < 0.97 ? 1 : 2; // completed, cancelled, failed
+			orders[rnd.nextInt(COUNTRIES.size())][rnd.nextInt(PAYMENT_METHODS.size())][rnd
+				.nextInt(CHANNELS.size())][status].increment();
 		}
 	}
 
 	private void simulateLogins() {
-		List<String> users = topology.userIds();
-		if (users.isEmpty()) {
+		if (logins.length == 0) {
 			return;
 		}
-		int logins = 1 + rnd.nextInt(Math.max(1, users.size() / 10));
-		for (int i = 0; i < logins; i++) {
-			loginCounter(pick(users)).increment();
+		int count = 1 + rnd.nextInt(Math.max(1, logins.length / 10));
+		for (int i = 0; i < count; i++) {
+			logins[rnd.nextInt(logins.length)].increment();
 		}
 	}
 
@@ -339,7 +433,7 @@ public class MetricGenerator {
 			}
 		}
 		if (rnd.nextDouble() < 0.2) {
-			LongTaskTimer.Sample sample = jobTimer(pick(JOBS)).start();
+			LongTaskTimer.Sample sample = jobs[rnd.nextInt(jobs.length)].start();
 			runningJobs.add(new RunningJob(sample, tick + 2 + rnd.nextInt(30)));
 		}
 	}
@@ -403,18 +497,10 @@ public class MetricGenerator {
 			.register(registry);
 	}
 
-	private void gauge(String name, String description, Tags tags, long initial) {
+	private AtomicLong gauge(String name, String description, long initial, String... tags) {
 		AtomicLong value = new AtomicLong(initial);
-		gaugeValues.put(key(name, tags), value);
 		Gauge.builder(name, value, AtomicLong::get).description(description).tags(tags).register(registry);
-	}
-
-	private static String key(String name, Tags tags) {
-		return name + tags;
-	}
-
-	private <T> T pick(List<T> values) {
-		return values.get(rnd.nextInt(values.size()));
+		return value;
 	}
 
 	private static Duration nanos(double millis) {

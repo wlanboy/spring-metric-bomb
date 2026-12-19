@@ -34,4 +34,28 @@ public record GeneratorProperties(
 		@DefaultValue("250") int users,
 		@DefaultValue("true") boolean anomalies,
 		@DefaultValue("2000") int maxUnboundedPaths) {
+
+	/** Anzahl unterschiedlicher sechsstelliger IDs, aus denen User-IDs und Pfad-IDs gezogen werden. */
+	static final int ID_SPACE = 900_000;
+
+	public GeneratorProperties {
+		require(interval != null && interval.isPositive(), "interval muss größer als 0 sein, ist " + interval);
+		require(services >= 1, "services muss mindestens 1 sein, ist " + services);
+		require(endpointsPerService >= 1, "endpoints-per-service muss mindestens 1 sein, ist " + endpointsPerService);
+		require(regions != null && !regions.isEmpty(), "regions darf nicht leer sein");
+		require(regions.stream().noneMatch(r -> r == null || r.isBlank()), "regions enthält einen leeren Eintrag");
+		require(regions.stream().distinct().count() == regions.size(), "regions enthält Duplikate: " + regions);
+		require(podsPerRegion >= 1, "pods-per-region muss mindestens 1 sein, ist " + podsPerRegion);
+		require(requestsPerTick >= 0, "requests-per-tick darf nicht negativ sein, ist " + requestsPerTick);
+		require(users >= 0 && users <= ID_SPACE, "users muss zwischen 0 und " + ID_SPACE + " liegen, ist " + users);
+		require(maxUnboundedPaths >= 0 && maxUnboundedPaths <= ID_SPACE,
+				"max-unbounded-paths muss zwischen 0 und " + ID_SPACE + " liegen, ist " + maxUnboundedPaths);
+	}
+
+	private static void require(boolean condition, String message) {
+		if (!condition) {
+			throw new IllegalArgumentException("metric.generator: " + message);
+		}
+	}
+
 }

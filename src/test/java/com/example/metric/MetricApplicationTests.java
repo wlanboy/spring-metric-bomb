@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.Set;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -86,6 +87,31 @@ class MetricApplicationTests {
 			.andExpect(jsonPath("$.metrics[0].prometheusName").value("gen_http_server_requests_seconds"))
 			.andExpect(jsonPath("$.metrics[0].buckets").value(12))
 			.andExpect(jsonPath("$.scenarios[0].id").value("faulty-service"));
+	}
+
+	@Test
+	void timeoutsLieAboveLargestBucket() throws Exception {
+		String body = scrape();
+		Pattern bucket = Pattern.compile(
+				"^gen_http_server_requests_seconds_bucket\\{[^}]*status=\"503\"[^}]*le=\"(10\\.0|\\+Inf)\"} (\\S+)$",
+				Pattern.MULTILINE);
+		double atTenSeconds = 0;
+		double total = 0;
+		for (MatchResult r : bucket.matcher(body).results().toList()) {
+			if (r.group(1).equals("10.0")) {
+				atTenSeconds += Double.parseDouble(r.group(2));
+			}
+			else {
+				total += Double.parseDouble(r.group(2));
+			}
+		}
+		assertThat(total).as("503-Antworten insgesamt").isPositive();
+		assertThat(atTenSeconds).as("503-Antworten bis 10 s").isZero();
+	}
+
+	@Test
+	void buildInfoCarriesVersion() throws Exception {
+		assertThat(scrape()).containsPattern("gen_build_info\\{[^}]*version=\"[^\"]+\"");
 	}
 
 	private String scrape() throws Exception {

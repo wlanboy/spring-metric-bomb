@@ -142,8 +142,9 @@ public class MetricCatalog {
 				new Scenario("queue-backlog",
 						"queue=events in region=" + topology.backlogRegion() + " wird nicht abgearbeitet",
 						"deriv(gen_queue_depth[5m]) > 0"),
-				new Scenario("timeouts", "503-Antworten dauern 5 bis 30 s",
-						"Anteil im Bucket le=\"+Inf\" ohne Treffer im Bucket le=\"10.0\""),
+				new Scenario("timeouts",
+						"503-Antworten dauern 10,5 bis 30 s und liegen damit oberhalb des größten Buckets von 10 s",
+						"Bei status=\"503\" ist le=\"+Inf\" gefüllt, le=\"10.0\" bleibt 0"),
 				new Scenario("low-cache-hit-rate", "cache=session trifft nur in etwa 30 % der Fälle",
 						"rate(gen_cache_requests_total{result=\"hit\"}) / rate(gen_cache_requests_total)"));
 
