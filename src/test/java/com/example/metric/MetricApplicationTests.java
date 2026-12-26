@@ -1,7 +1,11 @@
 package com.example.metric;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -87,6 +91,15 @@ class MetricApplicationTests {
 			.andExpect(jsonPath("$.metrics[0].prometheusName").value("gen_http_server_requests_seconds"))
 			.andExpect(jsonPath("$.metrics[0].buckets").value(12))
 			.andExpect(jsonPath("$.scenarios[0].id").value("faulty-service"));
+	}
+
+	@Test
+	void llmsTxtIsPlainTextUtf8() throws Exception {
+		mvc.perform(get("/llms.txt"))
+			.andExpect(status().isOk())
+			.andExpect(header().string("Content-Type", "text/plain;charset=UTF-8"))
+			.andExpect(content().string(startsWith("# spring-metric-bomb\n")))
+			.andExpect(content().string(containsString("Präfix")));
 	}
 
 	@Test

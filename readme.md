@@ -37,6 +37,7 @@ Die Anwendung lauscht auf Port 8080. Ein anderer Port geht mit `--server.port=18
 | `/actuator/health`               | Health-Check                                               |
 | `/livez`, `/readyz`              | Liveness- und Readiness-Probe für Kubernetes               |
 | `/actuator/info`                 | Info-Endpunkt                                              |
+| `/llms.txt`                      | Projektbeschreibung für LLMs nach llmstxt.org              |
 
 ```bash
 curl -s localhost:8080/actuator/prometheus | grep '^gen_'

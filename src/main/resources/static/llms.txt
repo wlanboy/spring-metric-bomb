@@ -1,0 +1,28 @@
+# spring-metric-bomb
+
+> Spring-Boot-Anwendung, die per Micrometer eine große Menge simulierter Metriken im Prometheus-Format erzeugt, darunter absichtlich fehlerhafte, als Testdatenquelle für einen Metrik-Analysator.
+
+Der Generator simuliert einen kleinen Onlineshop mit Services, Endpunkten, Regionen und Pods. Alle Metriken beginnen mit `gen_`. Gleicher Seed ergibt dieselbe Landschaft und dieselbe Wertefolge. Unter `/api/catalog` liefert die Anwendung die Befunde und Szenarien, die ein Analysator in den Metriken finden sollte.
+
+Die Anwendung braucht Java 25 und startet über den Maven-Wrapper mit `./mvnw spring-boot:run` oder als JAR mit `java -jar target/metric-0.0.1-SNAPSHOT.jar`. Sie lauscht auf Port 8080, ein anderer Port geht mit `--server.port=18080`. Alle Einstellungen stehen unter dem Präfix `metric.generator` (z. B. `seed`, `services`, `regions`, `anomalies`) und lassen sich per Kommandozeile oder Umgebungsvariable überschreiben, etwa `METRIC_GENERATOR_SERVICES=8`.
+
+## API
+
+Alle Endpunkte laufen auf Port 8080, ohne Anmeldung.
+
+- `GET /api/catalog`: Katalog als JSON mit `settings` (aktive Konfiguration), `totalExpectedSeries`, `metrics` (je Metrik `name`, `prometheusName`, `type`, `labels`, `expectedSeries`, `dynamic`, `currentSeries`, `buckets`, `findings`) und `scenarios` (`id`, `description`, `signal`). Nur vorhanden, wenn `metric.generator.enabled=true` (Standard).
+- `GET /actuator/prometheus`: alle Metriken im Prometheus-Textformat.
+- `GET /actuator/metrics`, `GET /actuator/metrics/{name}`: Metriken über die Actuator-API (JSON).
+- `GET /actuator/health`: Health-Check (JSON).
+- `GET /livez`, `GET /readyz`: Liveness- und Readiness-Probe für Kubernetes.
+- `GET /actuator/info`: Info-Endpunkt (JSON).
+- `GET /llms.txt`: diese Datei (`text/plain`).
+
+## Dokumentation
+
+- [README](https://github.com/wlanboy/spring-metric-bomb/blob/main/readme.md): Metriken, fehlerhafte Metriken, Szenarien, Konfiguration und Aufbau
+- [application.properties](https://github.com/wlanboy/spring-metric-bomb/blob/main/src/main/resources/application.properties): Standardwerte des Generators
+
+## Optional
+
+- [Lizenz](https://github.com/wlanboy/spring-metric-bomb/blob/main/LICENSE): Apache License 2.0
