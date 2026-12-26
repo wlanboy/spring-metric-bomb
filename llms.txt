@@ -52,12 +52,13 @@ Regeln beim Ändern:
 - [src/main/java/com/example/metric/generator/AnomalyGenerator.java](src/main/java/com/example/metric/generator/AnomalyGenerator.java): absichtlich fehlerhafte Metriken
 - [src/main/java/com/example/metric/generator/MetricCatalog.java](src/main/java/com/example/metric/generator/MetricCatalog.java): Sollwerte für Metriken, Serien, Befunde und Szenarien
 - [src/main/java/com/example/metric/generator/CatalogController.java](src/main/java/com/example/metric/generator/CatalogController.java): `/api/catalog`
+- [src/main/java/com/example/metric/LlmsTxtController.java](src/main/java/com/example/metric/LlmsTxtController.java): `/llms.txt` mit `charset=UTF-8`
 - [src/main/resources/application.properties](src/main/resources/application.properties): Actuator-Freigaben, Probes, Generator-Werte
 - [pom.xml](pom.xml): Spring Boot 4.2, Actuator, Web MVC, `micrometer-registry-prometheus`
 
 ## Tests
 
-- [src/test/java/com/example/metric/MetricApplicationTests.java](src/test/java/com/example/metric/MetricApplicationTests.java): Prometheus-Export, Serienzahlen gegen den Katalog, `/api/catalog`, Timeout-Szenario
+- [src/test/java/com/example/metric/MetricApplicationTests.java](src/test/java/com/example/metric/MetricApplicationTests.java): Prometheus-Export, Serienzahlen gegen den Katalog, `/api/catalog`, Timeout-Szenario, `/llms.txt`
 - [src/test/java/com/example/metric/generator/GeneratorPropertiesTests.java](src/test/java/com/example/metric/generator/GeneratorPropertiesTests.java): Prüfung der Konfiguration
 - [src/test/java/com/example/metric/generator/TopologyTests.java](src/test/java/com/example/metric/generator/TopologyTests.java): Topologie aus dem Seed
 

@@ -143,6 +143,7 @@ Die Serienzahl wächst mit dem Produkt der Werte. Allein die HTTP-Metrik hat
 | `AnomalyGenerator`        | fehlerhafte Metriken                                               |
 | `MetricCatalog`           | Sollwerte: Typ, Labels, erwartete und aktuelle Serien, Befunde     |
 | `CatalogController`       | liefert den Katalog unter `/api/catalog`                           |
+| `LlmsTxtController`       | liefert `src/main/resources/static/llms.txt` unter `/llms.txt` mit `charset=UTF-8` aus |
 
 ## Lizenz
 
