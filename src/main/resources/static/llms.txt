@@ -21,6 +21,7 @@ Alle Endpunkte laufen auf Port 8080, ohne Anmeldung.
 ## Dokumentation
 
 - [README](https://github.com/wlanboy/spring-metric-bomb/blob/main/readme.md): Metriken, fehlerhafte Metriken, Szenarien, Konfiguration und Aufbau
+- [llms.txt im Repo](https://github.com/wlanboy/spring-metric-bomb/blob/main/llms.txt): Hinweise für Entwickler zu Code, Konfiguration und Regeln beim Ändern
 - [application.properties](https://github.com/wlanboy/spring-metric-bomb/blob/main/src/main/resources/application.properties): Standardwerte des Generators
 
 ## Optional

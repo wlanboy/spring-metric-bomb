@@ -1,7 +1,7 @@
 # metric
 
 Spring-Boot-Anwendung, die per Micrometer eine große Menge simulierter Metriken erzeugt und im
-Prometheus-Format ausliefert. Ein Teil der Metriken ist absichtlich fehlerhaft. Die Anwendung dient als
+Prometheus-Format ausliefert. Ein Teil der Metriken ist absichtlich fehlerhaft. Die Anwendung ist eine
 Testdatenquelle für einen Metrik-Analysator. Neben den Metriken liefert sie unter `/api/catalog` die
 Befunde, die der Analysator darin finden sollte.
 
@@ -26,6 +26,8 @@ Oder direkt aus dem Quellcode:
 ```
 
 Die Anwendung lauscht auf Port 8080. Ein anderer Port geht mit `--server.port=18080`.
+
+Die Tests laufen mit `./mvnw test`.
 
 ## Endpunkte
 
@@ -135,6 +137,7 @@ Die Serienzahl wächst mit dem Produkt der Werte. Allein die HTTP-Metrik hat
 | Klasse                    | Aufgabe                                                            |
 |---------------------------|--------------------------------------------------------------------|
 | `GeneratorProperties`     | Konfiguration                                                      |
+| `GeneratorConfiguration`  | legt die Beans an und startet den Simulationsschritt im Takt von `interval` |
 | `Topology`                | Services, Endpunkte, Pods und User aus dem Seed, Ziele der Szenarien |
 | `MetricGenerator`         | registriert die regulären Metriken und simuliert jeden Schritt     |
 | `AnomalyGenerator`        | fehlerhafte Metriken                                               |

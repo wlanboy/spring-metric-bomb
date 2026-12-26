@@ -1,0 +1,66 @@
+# metric
+
+> Spring-Boot-Anwendung (Spring Boot 4.2, Java 25), die per Micrometer eine große Menge simulierter Metriken eines kleinen Onlineshops erzeugt und unter `/actuator/prometheus` ausliefert. Ein Teil der Metriken ist absichtlich fehlerhaft, außerdem sind Störungsszenarien eingebaut. Gedacht ist sie als Testdatenquelle für einen Metrik-Analysator, die Sollbefunde dazu stehen unter `/api/catalog`.
+
+Bauen und starten:
+
+- Maven nur über den Wrapper: `./mvnw package`, dann `java -jar target/metric-0.0.1-SNAPSHOT.jar`, oder `./mvnw spring-boot:run`.
+- Standard-Port ist 8080. Zum Testen einen anderen Port nehmen, etwa `--server.port=18080`.
+- Tests: `./mvnw test`.
+
+Endpunkte:
+
+- `/actuator/prometheus`: alle Metriken im Prometheus-Textformat, alle mit Präfix `gen_`.
+- `/api/catalog`: Metriken mit Typ, Labels, erwarteten und aktuellen Serien, Befunden (`findings`) und den betroffenen Zielen der Szenarien. Existiert nur, wenn der Generator aktiv ist.
+- `/actuator/health`, `/actuator/info`, `/actuator/metrics` sowie `/livez` und `/readyz` als Kubernetes-Probes.
+- `/llms.txt`: liefert `src/main/resources/static/llms.txt` mit `charset=UTF-8` aus. Diese Datei richtet sich an API-Nutzer, die `llms.txt` im Repo-Wurzelverzeichnis an Entwickler.
+
+Generator:
+
+- `Topology` leitet Services, Endpunkte, Pods, User-IDs und die Ziele der Szenarien aus dem Seed ab. Gleicher Seed ergibt dieselbe Landschaft und dieselbe Wertefolge.
+- Mit den Standardwerten entstehen 3554 Label-Kombinationen und nach dem Start rund 15.500 Zeilen (2,5 MB) Prometheus-Export. Sobald `gen_anomaly_unbounded_path_total` seine Obergrenze erreicht, sind es rund 17.500 Zeilen.
+- Reguläre Metriken decken alle Typen ab: Histogramme mit SLO-, Percentile- und exponentiellen Buckets, eine Summary mit Client-Quantilen, Gauges, Counter, Function-Counter, Long-Task-Timer, eine Info-Metrik und `gen_user_logins_total` mit hoher Kardinalität.
+- Fehlerhafte Metriken (`gen_anomaly_*`, nur mit `anomalies=true`): unbegrenzter Pfad, falsche Bucket-Einheit, konstanter Wert, nie erhöhter Counter, Labelwerte in gemischter Schreibweise, Counter als Gauge, fehlende Einheit im Namen, meist leeres Label. Auch reguläre Metriken enthalten Befunde, etwa das redundante Label `status_class`.
+- Szenarien: `faulty-service` (`payment` mit etwa 25 % 5xx und vollem Pool), `slow-pod` (`checkout-us-east-1-1` viermal langsamer), `queue-backlog` (Queue `events` in `us-east-1`), `timeouts` (503 mit 10,5 bis 30 s), `low-cache-hit-rate` (Cache `session` mit etwa 30 % Treffern). Die Namen gelten für die Standardwerte, bei anderen Einstellungen stehen die tatsächlichen Ziele im Katalog.
+
+Konfiguration:
+
+- Präfix `metric.generator`, Standardwerte in `application.properties` und als `@DefaultValue` in `GeneratorProperties`. Überschreibbar per Kommandozeile oder Umgebungsvariable, etwa `METRIC_GENERATOR_SERVICES=8`.
+- Properties: `enabled` (true), `interval` (1s), `seed` (42), `services` (4), `endpoints-per-service` (6), `regions` (`eu-central-1,eu-west-1,us-east-1`), `pods-per-region` (2), `requests-per-tick` (500), `users` (250), `anomalies` (true), `max-unbounded-paths` (2000).
+- Der Konstruktor von `GeneratorProperties` prüft die Werte. Ungültige Werte, etwa `services=0`, leere oder doppelte Regionen oder mehr als 900.000 `users`, brechen den Start ab.
+- Die Serienzahl wächst mit dem Produkt der Werte. Allein `gen_http_server_requests_seconds` hat `services × endpoints-per-service × 5 Status × regions × pods-per-region` Serien mit je 12 Buckets.
+
+Regeln beim Ändern:
+
+- Neue oder geänderte Metriken, Labels, Befunde und Szenarien auch in `MetricCatalog` eintragen, sonst stimmen die Sollwerte für den Analysator nicht mehr.
+- Ändern sich Standardwerte, sowohl `GeneratorProperties` als auch `application.properties` und die Tabellen im README anpassen. Das betrifft auch die genannten Serien- und Zeilenzahlen.
+- Neue Properties brauchen eine Prüfung im Konstruktor von `GeneratorProperties` und einen Test in `GeneratorPropertiesTests`.
+- Ändern sich Endpunkte, Start oder Konfiguration, auch `src/main/resources/static/llms.txt` anpassen.
+
+## Docs
+
+- [readme.md](readme.md): Endpunkte, alle Metriken, fehlerhafte Metriken, Szenarien, Konfiguration, Klassen
+- [src/main/resources/static/llms.txt](src/main/resources/static/llms.txt): Kurzfassung für API-Nutzer, von der App unter `/llms.txt` ausgeliefert ([LlmsTxtController](src/main/java/com/example/metric/LlmsTxtController.java))
+
+## Code
+
+- [src/main/java/com/example/metric/MetricApplication.java](src/main/java/com/example/metric/MetricApplication.java): Startklasse
+- [src/main/java/com/example/metric/generator/GeneratorProperties.java](src/main/java/com/example/metric/generator/GeneratorProperties.java): Konfiguration mit Standardwerten und Prüfung
+- [src/main/java/com/example/metric/generator/GeneratorConfiguration.java](src/main/java/com/example/metric/generator/GeneratorConfiguration.java): Beans und Takt der Simulation
+- [src/main/java/com/example/metric/generator/Topology.java](src/main/java/com/example/metric/generator/Topology.java): Services, Endpunkte, Pods, User und Szenario-Ziele aus dem Seed
+- [src/main/java/com/example/metric/generator/MetricGenerator.java](src/main/java/com/example/metric/generator/MetricGenerator.java): reguläre Metriken und Simulationsschritt
+- [src/main/java/com/example/metric/generator/AnomalyGenerator.java](src/main/java/com/example/metric/generator/AnomalyGenerator.java): absichtlich fehlerhafte Metriken
+- [src/main/java/com/example/metric/generator/MetricCatalog.java](src/main/java/com/example/metric/generator/MetricCatalog.java): Sollwerte für Metriken, Serien, Befunde und Szenarien
+- [src/main/java/com/example/metric/generator/CatalogController.java](src/main/java/com/example/metric/generator/CatalogController.java): `/api/catalog`
+- [src/main/resources/application.properties](src/main/resources/application.properties): Actuator-Freigaben, Probes, Generator-Werte
+- [pom.xml](pom.xml): Spring Boot 4.2, Actuator, Web MVC, `micrometer-registry-prometheus`
+
+## Tests
+
+- [src/test/java/com/example/metric/MetricApplicationTests.java](src/test/java/com/example/metric/MetricApplicationTests.java): Prometheus-Export, Serienzahlen gegen den Katalog, `/api/catalog`, Timeout-Szenario
+- [src/test/java/com/example/metric/generator/GeneratorPropertiesTests.java](src/test/java/com/example/metric/generator/GeneratorPropertiesTests.java): Prüfung der Konfiguration
+- [src/test/java/com/example/metric/generator/TopologyTests.java](src/test/java/com/example/metric/generator/TopologyTests.java): Topologie aus dem Seed
+
+## Optional
+
+- [LICENSE](LICENSE): Apache License 2.0
